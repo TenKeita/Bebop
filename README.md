@@ -50,3 +50,7 @@ uv sync --group dev
 uv run python -m pytest -q tests                                 # offline, no keys needed
 uv run python main.py --mode test_questions --dry-run            # needs .env with METACULUS_TOKEN + OPENROUTER_API_KEY
 ```
+
+## Licence
+MIT for this project's own files (see `LICENSE`). `template_bot.py` and `_template/` come from Metaculus's
+[metac-bot-template](https://github.com/Metaculus/metac-bot-template) and stay under its terms.
