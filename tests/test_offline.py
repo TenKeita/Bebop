@@ -219,8 +219,8 @@ def test_tiers_are_anchored_and_weighted():
         if name != "minimal":
             assert "claude-opus" in members[0]["model"] and members[0]["weight"] >= 2, name   # leaderboard anchor
     c = build_committee("balanced", None)
-    assert c[0].weight == 2 and c[0].llm.model.endswith("claude-opus-5.5")
-    assert len({m.llm.model for m in c}) == len(c)                # balanced: five DIFFERENT models
+    assert c[0].weight == 2 and c[0].llm.model.endswith("claude-opus-5.6") and c[0].llm.litellm_kwargs["reasoning_effort"] == "high"
+    assert len({m.llm.model for m in c}) == len(c)                # balanced: DIFFERENT models
 
 
 def test_two_event_loops_plain_python():
@@ -281,9 +281,9 @@ ASKNEWS_ARTICLES = "Here are the relevant news articles:\n\n**X advances**\nSumm
 ASKNEWS_EMPTY = "Here are the relevant news articles:\n\nNo articles were found.\n\n"
 
 
-@pytest.mark.parametrize("asknews, uses_fallback", [(ASKNEWS_ARTICLES, False), (ASKNEWS_EMPTY, True),
-                                                     (RuntimeError("credits used up"), True)])
-def test_asknews_used_or_falls_back(offline, monkeypatch, asknews, uses_fallback):
+@pytest.mark.parametrize("asknews, found", [(ASKNEWS_ARTICLES, True), (ASKNEWS_EMPTY, False),
+                                            (RuntimeError("credits used up"), False)])
+def test_asknews_is_an_extra_source(offline, monkeypatch, asknews, found):
     monkeypatch.setenv("ASKNEWS_API_KEY", "dummy-asknews-key")             # the current single-key format
 
     async def fake_asknews(self, preset, prompt):
@@ -293,9 +293,9 @@ def test_asknews_used_or_falls_back(offline, monkeypatch, asknews, uses_fallback
     monkeypatch.setattr(committee_bot.AskNewsSearcher, "call_preconfigured_version", fake_asknews)
     report = asyncio.run(make_bot().forecast_question(bq(7)))
     assert report.prediction == pytest.approx(EXPECTED_BINARY)
-    assert any("RECENT news" in p for _, p in offline) == uses_fallback    # Perplexity news only as the fallback
+    assert any("RECENT news" in p for _, p in offline)                      # the web researcher always runs too
     forecast_prompts = [p for m, p in offline if m in MODELS]
-    assert forecast_prompts and all(("X advances" in p) != uses_fallback for p in forecast_prompts)
+    assert forecast_prompts and all(("X advances" in p) == found for p in forecast_prompts)
 
 
 def test_asknews_empty_marker_still_in_library():

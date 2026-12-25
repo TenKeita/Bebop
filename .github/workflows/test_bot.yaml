@@ -42,6 +42,10 @@ jobs:
           BOT_BINARY_SHIFT: ${{ vars.BOT_BINARY_SHIFT }}
           BOT_NUMERIC_FLAT_WEIGHT: ${{ vars.BOT_NUMERIC_FLAT_WEIGHT }}
           BOT_MARKET_PRIOR: ${{ vars.BOT_MARKET_PRIOR }}
+          BOT_SOURCE_PAGES: ${{ vars.BOT_SOURCE_PAGES }}
+          BOT_REVIEW_SPREAD: ${{ vars.BOT_REVIEW_SPREAD }}
+          BOT_MAX_TOKENS: ${{ vars.BOT_MAX_TOKENS }}
+          BOT_TEST_MAX_QUESTIONS: ${{ vars.BOT_TEST_MAX_QUESTIONS }}
       - name: Keep the structured forecast log (one line per question, per-model forecasts)
         if: always()
         uses: actions/upload-artifact@v4

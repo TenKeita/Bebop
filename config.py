@@ -13,11 +13,15 @@ Evidence used:
       - every bot over-predicted Yes -> BINARY_SHIFT; number ranges were too narrow -> NUMERIC_FLAT_WEIGHT.
   * market_prior.py backtest (2026-11-12): on price questions the market-data baseline beat the average bot on 10 of
     11 yes/no questions (+25 peer points each) and was well calibrated on 77 number questions -> MARKET_PRIOR_*.
-Model IDs and prices are OpenRouter's (checked 2026-11-12; the bot re-checks the IDs at start-up and replaces missing
-models with cheaper-tier ones). Approximate cost per question incl. research and parsing, ~12k input tokens per run:
-  premium ~$1.10   standard ~$0.60   balanced ~$0.40   minimal ~$0.12
-Metaculus gives ~$100 to start and raises it only after above-average MiniBench results, so 'balanced' is the
-default; the credit guard drops to 'minimal' below the soft floor and stops below the hard floor.
+  * Metaculus's Summer 2026 results + bot-maker survey and the current leaderboard (read 2026-12-25): Claude Opus 5 High
+    15.92 is the best AI (Fable 5 High 15.63 at twice the price, GPT-5.6 Sol High 11.79, Gemini 3.1 Pro High 11.78), so
+    its successor of the same price, Claude Opus 5.6 High, is the anchor. Good scores went with frontier models in the
+    supporting roles (r 0.54), cost per question (0.51), reading web pages directly (0.43), 2-5 research sources (0.42)
+    and answering every question (0.40); Perplexity (-0.11), Exa (-0.22) and extremising (-0.26) did not help. Hence:
+    source_pages.py, the search engines of OpenAI and Google instead of Perplexity, a second look on disagreement,
+    and a budget that is spread over the whole round so that no question is missed.
+Model IDs and prices are OpenRouter's (checked 2026-12-25; the bot re-checks the IDs at start-up and replaces missing
+models with cheaper-tier ones). TIER_COST_USD are estimates; main.py logs the real cost per question of every run.
 """
 from __future__ import annotations
 
@@ -31,26 +35,34 @@ def M(model: str, weight: float = 1.0, effort: str | None = None) -> dict:
     return {"model": OR + model, "weight": float(weight), "reasoning_effort": effort}
 
 
+OPUS, SOL = "anthropic/claude-opus-5.6", "openai/gpt-6.2-sol"
 TIERS: dict[str, list[dict]] = {
-    "premium": [M("anthropic/claude-opus-5.5", 2, "high"), M("anthropic/claude-opus-5.5", 1, "high"),
-                M("openai/gpt-6.1-sol", 1, "high"), M("google/gemini-4-argon", 1), M("google/gemini-3.8-flash", 1)],
-    "standard": [M("anthropic/claude-opus-5.5", 2, "high"), M("openai/gpt-6.1-sol", 1, "medium"),
-                 M("google/gemini-4-argon", 1), M("google/gemini-3.8-flash", 1), M("anthropic/claude-sonnet-5.5", 1)],
-    "balanced": [M("anthropic/claude-opus-5.5", 2, "medium"), M("openai/gpt-6.1-sol", 1),
-                 M("google/gemini-4-argon", 1), M("google/gemini-3.8-flash", 1), M("openai/gpt-6.1-terra", 1)],
-    "minimal": [M("google/gemini-3.8-flash", 1), M("google/gemini-3.8-flash", 1), M("openai/gpt-6.1-terra", 1),
-                M("openai/gpt-6.1-terra", 1), M("deepseek/deepseek-v4.1-flash", 1)],
+    "premium": [M(OPUS, 2, "high"), M(OPUS, 1, "high"), M(SOL, 1, "high"), M("google/gemini-4-argon", 1, "high")],
+    "standard": [M(OPUS, 2, "high"), M(SOL, 1, "high"), M("google/gemini-4-argon", 1, "high")],
+    "balanced": [M(OPUS, 2, "high"), M(SOL, 1, "high"), M("google/gemini-4-hydrogen", 1, "high")],
+    "lean": [M(OPUS, 2, "medium"), M(SOL, 1, "medium"), M("google/gemini-3.8-flash", 1)],
+    "minimal": [M(SOL, 1, "medium"), M("google/gemini-3.8-flash", 1), M("openai/gpt-6.1-terra", 1)],
 }
+TIER_COST_USD = {"premium": 1.10, "standard": 0.70, "balanced": 0.47, "lean": 0.25, "minimal": 0.10}
 CHEAPEST_TIER = "minimal"
-# Research: inside view (latest news) = AskNews if its credentials exist (participant access reopens 2027-01-01),
-# else Perplexity Sonar; outside view (base rates) = a search model that reasons; then one agentic follow-up round.
-NEWS_RESEARCHER = {"premium": OR + "perplexity/sonar-pro", "standard": OR + "perplexity/sonar",
-                   "balanced": OR + "perplexity/sonar", "minimal": OR + "perplexity/sonar"}
-OUTSIDE_VIEW_RESEARCHER = {"premium": OR + "perplexity/sonar-reasoning-pro", "standard": OR + "perplexity/sonar-reasoning-pro",
-                           "balanced": OR + "perplexity/sonar-reasoning-pro", "minimal": OR + "perplexity/sonar"}
+
+
+def R(model: str, effort: str | None = None) -> dict:
+    """A research model that uses its provider's OWN web search (OpenRouter plugin, engine "native")."""
+    return {"model": OR + model, "reasoning_effort": effort, "web": "native"}
+
+
+# Research: the pages named in the question (source_pages.py) + AskNews when its credentials exist + two researchers with
+# two different search engines (OpenAI: current status and news; Google: base rates) + a follow-up on what is missing.
+NEWS_RESEARCHER = {"premium": R(OPUS, "medium"), "standard": R(SOL, "medium"), "balanced": R(SOL, "low"),
+                   "lean": R("openai/gpt-6.1-terra", "low"), "minimal": R("openai/gpt-6.1-terra", "low")}
+OUTSIDE_VIEW_RESEARCHER = {"premium": R("google/gemini-4-argon"), "standard": R("google/gemini-4-hydrogen"),
+                           "balanced": R("google/gemini-4-hydrogen"), "lean": R("google/gemini-3.8-flash"),
+                           "minimal": R("google/gemini-3.8-flash")}
 FOLLOWUP_PLANNER = OR + "google/gemini-3.8-flash"   # names the 1-2 facts that would most change the forecast
-FOLLOWUP_SEARCHER = OR + "perplexity/sonar"
+FOLLOWUP_SEARCHER = R("openai/gpt-6.1-terra", "low")
 PARSER = OR + "openai/gpt-6.1-terra"               # turns free-text answers into structured forecasts (cheap, reliable)
+REVIEWER = {t: M(OPUS, 1, "high") | {"web": "native"} for t in ("premium", "standard", "balanced")}  # second look (below)
 
 
 def env_str(name: str, default: str) -> str:
@@ -91,7 +103,21 @@ MARKET_PRIOR_WEIGHT_LLM = env_float("BOT_MARKET_PRIOR_WEIGHT_LLM", 0.50)     # p
 MARKET_PRIOR_LLM = env_bool("BOT_MARKET_PRIOR_LLM", True)                    # allow the model-based parser
 
 RESEARCH_FOLLOWUP = env_bool("BOT_RESEARCH_FOLLOWUP", True)
-SOFT_FLOOR_USD = env_float("BOT_SOFT_FLOOR_USD", 15.0)      # below: drop to the cheapest tier
-HARD_FLOOR_USD = env_float("BOT_HARD_FLOOR_USD", 3.0)       # below: forecast nothing
-LLM_TIMEOUT_S = env_float("BOT_LLM_TIMEOUT_S", 240.0)
+SOURCE_PAGES = env_bool("BOT_SOURCE_PAGES", True)           # open the links in the resolution criteria
+REVIEW_SPREAD = env_float("BOT_REVIEW_SPREAD", 0.25)        # yes/no runs further apart than this get a second look
+REVIEW_WEIGHT = env_float("BOT_REVIEW_WEIGHT", 0.50)        # weight of that second look in the final log-odds
+
+# --- which tournaments, and money
+MAIN_SEASON = env_bool("BOT_MAIN_SEASON", False)            # the $50k season; OFF until the sponsored credits exist
+MAIN_TOURNAMENT = env_str("BOT_MAIN_TOURNAMENT", "spring-futureeval-2027")
+MINIBENCH = env_bool("BOT_MINIBENCH", True)
+TEST_MAX_QUESTIONS = int(env_float("BOT_TEST_MAX_QUESTIONS", 3))   # a test run costs money too
+SPREAD_BUDGET = env_bool("BOT_SPREAD_BUDGET", True)         # own money: spread what is left over the round's questions
+BUDGET_START = env_str("BOT_BUDGET_START", "2027-01-11")    # first day of the MiniBench round
+BUDGET_DAYS = env_float("BOT_BUDGET_DAYS", 12)              # days over which its questions appear
+BUDGET_QUESTIONS = env_float("BOT_BUDGET_QUESTIONS", 60)
+SOFT_FLOOR_USD = env_float("BOT_SOFT_FLOOR_USD", 15.0)      # without SPREAD_BUDGET: below this, the cheapest tier
+HARD_FLOOR_USD = env_float("BOT_HARD_FLOOR_USD", 0.6)       # below: forecast nothing (a call needs ~$0.40 of cover)
+MAX_TOKENS = int(env_float("BOT_MAX_TOKENS", 20000))        # thinking + answer; too low = empty answers
+LLM_TIMEOUT_S = env_float("BOT_LLM_TIMEOUT_S", 420.0)
 FORECAST_LOG_DIR = env_str("BOT_FORECAST_LOG_DIR", "forecast_log")   # one JSON line per question (uploaded as an artifact)

@@ -32,7 +32,7 @@ from budget import CreditGuard  # noqa: E402
 from committee_bot import CommitteeBot, available_openrouter_models, build_committee  # noqa: E402
 
 logger = logging.getLogger(__name__)
-URLS = {"tournament": "https://www.metaculus.com/tournament/fall-futureeval-2026/",
+URLS = {"tournament": f"https://www.metaculus.com/tournament/{C.MAIN_TOURNAMENT if C.MAIN_SEASON else 'minibench'}/",
         "metaculus_cup": "https://www.metaculus.com/tournament/metaculus-cup-fall-2026/",
         "test_questions": "https://www.metaculus.com/tournament/bot-testing-area/"}
 
@@ -56,13 +56,32 @@ def make_bot(tier: str, publish: bool, available: set[str] | None) -> CommitteeB
         market_weight_llm=C.MARKET_PRIOR_WEIGHT_LLM,
         market_llm=C.MARKET_PRIOR_LLM,
         research_followup=C.RESEARCH_FOLLOWUP,
+        read_sources=C.SOURCE_PAGES,
+        reviewer=C.REVIEWER.get(tier),
+        review_spread=C.REVIEW_SPREAD,
+        review_weight=C.REVIEW_WEIGHT,
         publish_reports_to_metaculus=publish,
         folder_to_save_reports_to=None,
         skip_previously_forecasted_questions=True,
         extra_metadata_in_explanation=True,
         llms={"default": committee[0].llm, "summarizer": parser,
-              "researcher": GeneralLlm(model=C.NEWS_RESEARCHER[tier]), "parser": parser},
+              "researcher": GeneralLlm(model=C.NEWS_RESEARCHER[tier]["model"]), "parser": parser},
     )
+
+
+def pick_test_questions(questions: list, n: int) -> list:
+    """At most n questions, of as many different types as possible (a test run costs money)."""
+    first, rest, seen = [], [], set()
+    for q in questions:
+        (rest if type(q) in seen else first).append(q)
+        seen.add(type(q))
+    return (first + rest)[:n]
+
+
+def tournaments() -> list[tuple[int | str, str]]:
+    """What the schedule forecasts: MiniBench, and the main season only once BOT_MAIN_SEASON is true."""
+    main_season = [(C.MAIN_TOURNAMENT, C.TIER_MAIN)] if C.MAIN_SEASON else []
+    return main_season + ([(MetaculusClient.CURRENT_MINIBENCH_ID, C.TIER_MINIBENCH)] if C.MINIBENCH else [])
 
 
 def main() -> None:
@@ -88,21 +107,34 @@ def main() -> None:
     publish = not a.dry_run
     print_startup_banner(a.mode, will_publish=publish)
     client = MetaculusClient()
-    plan = {"tournament": [(client.CURRENT_AI_COMPETITION_ID, C.TIER_MAIN), (client.CURRENT_MINIBENCH_ID, C.TIER_MINIBENCH)],
+    plan = {"tournament": tournaments(),
             "metaculus_cup": [(client.CURRENT_METACULUS_CUP_ID, C.TIER_MINIBENCH)],
             "test_questions": [("bot-testing-area", C.TIER_MINIBENCH)]}[a.mode]
     guard = CreditGuard(os.getenv("OPENROUTER_API_KEY"), C.SOFT_FLOOR_USD, C.HARD_FLOOR_USD)
     available = available_openrouter_models()
     reports = []
     for tournament_id, tier in plan:
-        tier_used, why = guard.decide(tier, C.CHEAPEST_TIER)
+        if C.SPREAD_BUDGET and a.mode == "tournament" and not C.MAIN_SEASON:
+            tier_used, why = guard.decide_spread(C.TIER_COST_USD, C.BUDGET_QUESTIONS, C.BUDGET_START, C.BUDGET_DAYS)
+        else:
+            tier_used, why = guard.decide(tier, C.CHEAPEST_TIER) if a.mode == "tournament" else (tier, "test run")
         logger.info(f"{tournament_id}: {why}")
         if tier_used is None:
             continue
         bot = make_bot(tier_used, publish, available)
         if a.mode != "tournament":
             bot.skip_previously_forecasted_questions = False
-        reports += asyncio.run(bot.forecast_on_tournament(tournament_id, return_exceptions=True))
+        before = guard.remaining_usd()
+        if a.mode == "test_questions":
+            questions = pick_test_questions(client.get_all_open_questions_from_tournament(tournament_id), C.TEST_MAX_QUESTIONS)
+            new = asyncio.run(bot.forecast_questions(questions, return_exceptions=True))
+        else:
+            new = asyncio.run(bot.forecast_on_tournament(tournament_id, return_exceptions=True))
+        reports += new
+        after = guard.remaining_usd()
+        if new and before is not None and after is not None:
+            logger.info(f"{tournament_id}: tier '{tier_used}' cost about ${before - after:.2f} for {len(new)} question(s) = "
+                        f"${(before - after) / len(new):.2f} each (estimate {C.TIER_COST_USD[tier_used]:.2f}); ${after:.2f} left")
         forecast_log.write(bot.run_log, C.FORECAST_LOG_DIR, a.mode, tier_used, publish)
         n, mean = bot.binary_summary()
         if n:

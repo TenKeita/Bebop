@@ -8,6 +8,7 @@ Reads the remaining credit of the OpenRouter key before a run:
 from __future__ import annotations
 
 import logging
+from datetime import date, datetime, timezone
 
 import requests
 
@@ -47,6 +48,22 @@ class CreditGuard:
         except Exception as e:                                   # noqa: BLE001
             logger.warning(f"account balance check failed: {e!r}")
         return min(vals) if vals else None
+
+    def decide_spread(self, costs: dict[str, float], questions: float, start: str, days: float,
+                      today: date | None = None) -> tuple[str | None, str]:
+        """Best tier the remaining money can pay for ALL questions still expected in the round (none may be missed)."""
+        rem = self.remaining_usd()
+        cheapest = min(costs, key=costs.get)
+        if rem is None:
+            return cheapest, f"remaining credit unknown -> '{cheapest}'"
+        if rem < self.hard_floor:
+            return None, f"remaining credit ${rem:.2f} < hard floor ${self.hard_floor:.2f} -> no forecasting this run"
+        gone = ((today or datetime.now(timezone.utc).date()) - date.fromisoformat(start)).days / max(days, 1)
+        left = max(5.0, questions * (1 - min(max(gone, 0.0), 1.0)))
+        allowed = (rem - self.hard_floor) / left
+        slack = 1.15 if left > 20 else 0.7                    # early: may correct itself later; late: keep a reserve
+        tier = max((t for t in costs if costs[t] <= allowed * slack), key=costs.get, default=cheapest)
+        return tier, f"remaining credit ${rem:.2f} for ~{left:.0f} questions = ${allowed:.2f} each -> '{tier}'"
 
     def decide(self, requested_tier: str, cheapest_tier: str) -> tuple[str | None, str]:
         """(tier to use or None = do not forecast, human-readable reason)."""

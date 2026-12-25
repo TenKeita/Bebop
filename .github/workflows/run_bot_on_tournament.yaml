@@ -44,6 +44,16 @@ jobs:
           BOT_BINARY_SHIFT: ${{ vars.BOT_BINARY_SHIFT }}
           BOT_NUMERIC_FLAT_WEIGHT: ${{ vars.BOT_NUMERIC_FLAT_WEIGHT }}
           BOT_MARKET_PRIOR: ${{ vars.BOT_MARKET_PRIOR }}
+          BOT_SOURCE_PAGES: ${{ vars.BOT_SOURCE_PAGES }}
+          BOT_REVIEW_SPREAD: ${{ vars.BOT_REVIEW_SPREAD }}
+          BOT_MAX_TOKENS: ${{ vars.BOT_MAX_TOKENS }}
+          BOT_MAIN_SEASON: ${{ vars.BOT_MAIN_SEASON }}
+          BOT_MAIN_TOURNAMENT: ${{ vars.BOT_MAIN_TOURNAMENT }}
+          BOT_MINIBENCH: ${{ vars.BOT_MINIBENCH }}
+          BOT_SPREAD_BUDGET: ${{ vars.BOT_SPREAD_BUDGET }}
+          BOT_BUDGET_START: ${{ vars.BOT_BUDGET_START }}
+          BOT_BUDGET_DAYS: ${{ vars.BOT_BUDGET_DAYS }}
+          BOT_BUDGET_QUESTIONS: ${{ vars.BOT_BUDGET_QUESTIONS }}
           BOT_SOFT_FLOOR_USD: ${{ vars.BOT_SOFT_FLOOR_USD }}
           BOT_HARD_FLOOR_USD: ${{ vars.BOT_HARD_FLOOR_USD }}
       - name: Keep the structured forecast log (one line per question, per-model forecasts)
